@@ -84,6 +84,24 @@ export async function readResource(uri) {
 }
 
 /**
+ * Lists all MCP prompts registered on the mcp-server.
+ * @returns {Promise<{ prompts: Array<{ name: string, description?: string, arguments?: Array }> }>}
+ */
+export async function listPrompts() {
+  return mcpClient.listPrompts();
+}
+
+/**
+ * Retrieves a filled MCP prompt template by name with the given arguments.
+ * @param {string} name - The prompt name (e.g. "summarise").
+ * @param {Record<string, string>} args - The arguments to fill the template with.
+ * @returns {Promise<{ description?: string, messages: Array<{ role: string, content: { type: string, text?: string } }> }>}
+ */
+export async function getPrompt(name, args) {
+  return mcpClient.getPrompt({ name, arguments: args });
+}
+
+/**
  * Calls a named tool on the mcp-server and returns the text result as a string.
  * @param {string} toolName - The name of the tool to call.
  * @param {Record<string, unknown>} toolArgs - The arguments to pass to the tool.

@@ -133,9 +133,15 @@ function parseMarkdown(text) {
 
 /**
  * A single Claude message bubble with markdown rendering, left-aligned.
- * @param {{ text: string, toolCallsMade: Array, resourcesUsed?: Array, finalPrompt?: string }} props
+ * @param {{
+ *   text: string,
+ *   toolCallsMade: Array,
+ *   resourcesUsed?: Array,
+ *   finalPrompt?: string,
+ *   promptUsed?: { name: string, filename: string | null } | null
+ * }} props
  */
-export default function ClaudeMessage({ text, toolCallsMade, resourcesUsed, finalPrompt }) {
+export default function ClaudeMessage({ text, toolCallsMade, resourcesUsed, finalPrompt, promptUsed }) {
   return (
     <div className="flex justify-start">
       <div className="max-w-[80%] rounded-2xl rounded-tl-sm bg-gray-100 px-4 py-2">
@@ -147,8 +153,12 @@ export default function ClaudeMessage({ text, toolCallsMade, resourcesUsed, fina
           <ToolCallIndicator toolCallsMade={toolCallsMade} />
         )}
 
-        {/* Resource activity rows — only rendered when @mentions were used */}
-        <ResourceActivity resourcesUsed={resourcesUsed} finalPrompt={finalPrompt} />
+        {/* Activity rows — rendered when a /prompt was used or @mentions were injected */}
+        <ResourceActivity
+          promptUsed={promptUsed}
+          resourcesUsed={resourcesUsed}
+          finalPrompt={finalPrompt}
+        />
       </div>
     </div>
   );

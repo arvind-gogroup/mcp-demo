@@ -21,7 +21,7 @@ import MessageList from "../components/MessageList";
 import ChatInput from "../components/ChatInput";
 import FilesPanel from "../components/FilesPanel";
 import ToolConfirmationDialog from "../components/ToolConfirmationDialog";
-import { sendMessage, fetchHistory, clearHistory, confirmToolCalls, fetchFiles } from "../lib/api";
+import { sendMessage, fetchHistory, clearHistory, confirmToolCalls, fetchFiles, fetchPrompts } from "../lib/api";
 
 /**
  * Converts raw Anthropic message objects from the history API into the UI
@@ -67,6 +67,7 @@ export default function ChatPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [files, setFiles] = useState([]);
+  const [prompts, setPrompts] = useState([]);
   // Confirmations for destructive tools (writeFile, deleteFile).
   // pendingConfirmations holds the full list; confirmDecisions accumulates
   // user choices one by one. The current index equals confirmDecisions.length.
@@ -98,6 +99,14 @@ export default function ChatPage() {
       .catch((err) => {
         // Non-fatal — files panel just shows nothing.
         console.error("Could not load files:", err);
+      });
+
+    // Load available MCP prompts for the autocomplete and prompts panel.
+    fetchPrompts()
+      .then(({ prompts: availablePrompts }) => setPrompts(availablePrompts))
+      .catch((err) => {
+        // Non-fatal — prompts panel just shows nothing.
+        console.error("Could not load prompts:", err);
       });
   }, []);
 
@@ -131,6 +140,7 @@ export default function ChatPage() {
           toolCallsMade: data.toolCallsMade ?? [],
           resourcesUsed: data.resourcesUsed ?? [],
           finalPrompt: data.finalPrompt ?? "",
+          promptUsed: data.promptUsed ?? null,
         };
         setMessages((prev) => [...prev, assistantMsg]);
         setIsLoading(false);
@@ -177,6 +187,7 @@ export default function ChatPage() {
           toolCallsMade: data.toolCallsMade ?? [],
           resourcesUsed: data.resourcesUsed ?? [],
           finalPrompt: data.finalPrompt ?? "",
+          promptUsed: data.promptUsed ?? null,
         };
         setMessages((prev) => [...prev, assistantMsg]);
         setIsLoading(false);
@@ -194,6 +205,14 @@ export default function ChatPage() {
    */
   function handleFileSelect(filename) {
     chatInputRef.current?.insertText("@" + filename);
+  }
+
+  /**
+   * Inserts /promptname into the chat input when a prompt is clicked in FilesPanel.
+   * @param {string} name - The prompt name to insert (without the / prefix).
+   */
+  function handlePromptSelect(name) {
+    chatInputRef.current?.insertText("/" + name);
   }
 
   /**
@@ -252,11 +271,17 @@ export default function ChatPage() {
             onSend={handleSend}
             isLoading={isLoading || pendingConfirmations.length > 0}
             files={files}
+            prompts={prompts}
           />
         </div>
 
-        {/* Files panel — lists MCP resources; clicking inserts @filename */}
-        <FilesPanel files={files} onFileSelect={handleFileSelect} />
+        {/* Files panel — lists MCP resources and prompts; clicking inserts @filename or /promptname */}
+        <FilesPanel
+          files={files}
+          onFileSelect={handleFileSelect}
+          prompts={prompts}
+          onPromptSelect={handlePromptSelect}
+        />
       </div>
 
       {/* Tool confirmation modal — shown one at a time for writeFile / deleteFile */}

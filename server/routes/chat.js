@@ -7,6 +7,7 @@
 import { Router } from "express";
 import { runAgentLoop } from "../agent/loop.js";
 import { resolveResources } from "../agent/resources.js";
+import { resolvePrompt } from "../agent/prompts.js";
 
 const router = Router();
 
@@ -91,7 +92,24 @@ router.post("/", async (req, res) => {
   }
 
   try {
-    // Resolve any @filename mentions into file contents via MCP resources.
+    // Check for a /command first. If found, the prompt template is expanded
+    // and combined with any @file content before being sent to Claude.
+    const { finalMessage: promptMessage, promptUsed, resourcesUsed: promptResources } =
+      await resolvePrompt(message);
+
+    if (promptMessage !== null) {
+      const result = await runAgentLoop(sessionId, promptMessage);
+      res.json({
+        sessionId,
+        ...result,
+        promptUsed,
+        resourcesUsed: promptResources,
+        finalPrompt: promptMessage,
+      });
+      return;
+    }
+
+    // No /command — resolve any @filename mentions into file contents via MCP resources.
     // Claude receives the injected content, never the raw @syntax.
     const { finalMessage, resourcesUsed } = await resolveResources(message);
 

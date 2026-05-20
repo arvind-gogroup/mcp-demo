@@ -2,8 +2,10 @@
  * Text input and send button fixed at the bottom of the screen.
  * Features:
  *   - @filename autocomplete: typing @ opens a dropdown filtered by the partial filename.
+ *   - /command autocomplete: typing / opens a dropdown filtered by the partial prompt name.
  *   - @mention highlight: @filename.txt renders in blue via an overlay technique.
- *   - insertText(text): exposed via ref so FilesPanel can inject @filename on click.
+ *   - /command highlight: /commandname renders in purple via the same overlay technique.
+ *   - insertText(text): exposed via ref so FilesPanel can inject @filename or /command.
  *   - Enter submits, Shift+Enter inserts a newline. Arrow keys navigate the dropdown.
  */
 
@@ -14,19 +16,30 @@ import { useState, useRef, useImperativeHandle, forwardRef } from "react";
 /** Matches @filename at the trailing end of text before the cursor. */
 const TRAILING_AT_PATTERN = /@([\w.-]*)$/;
 
+/** Matches /commandname at the trailing end of text before the cursor. */
+const TRAILING_SLASH_PATTERN = /\/([\w-]*)$/;
+
 /**
- * Splits text into React nodes, rendering @filename.ext tokens in blue.
+ * Splits text into React nodes, rendering @filename.ext tokens in blue
+ * and /commandname tokens in purple.
  * Used by the overlay div that sits behind the transparent textarea.
  * @param {string} text
  * @returns {Array<React.ReactNode>}
  */
 function renderHighlighted(text) {
-  // Split keeps the delimiter because of the capturing group.
-  const parts = text.split(/(@[\w.-]+)/);
+  // Split keeps the delimiters because of the capturing groups.
+  const parts = text.split(/(@[\w.-]+|\/[\w-]+)/);
   return parts.map((part, i) => {
     if (/^@[\w.-]+$/.test(part)) {
       return (
         <span key={i} className="text-blue-500">
+          {part}
+        </span>
+      );
+    }
+    if (/^\/[\w-]+$/.test(part)) {
+      return (
+        <span key={i} className="text-purple-500">
           {part}
         </span>
       );
@@ -47,52 +60,77 @@ function getActiveMention(value, selectionStart) {
   const match = textBeforeCursor.match(TRAILING_AT_PATTERN);
   if (!match) return null;
   return {
-    start: selectionStart - match[0].length, // index of the @ character
-    query: match[1], // text typed after @
+    start: selectionStart - match[0].length,
+    query: match[1],
   };
 }
 
 /**
- * Chat input bar with @mention autocomplete and blue highlight overlay.
+ * Detects whether the cursor is immediately after an in-progress /command.
+ * Returns the command's start position and the partial query typed so far.
+ * @param {string} value - Current textarea value.
+ * @param {number} selectionStart - Current cursor position.
+ * @returns {{ start: number, query: string } | null}
+ */
+function getActiveSlash(value, selectionStart) {
+  const textBeforeCursor = value.slice(0, selectionStart);
+  const match = textBeforeCursor.match(TRAILING_SLASH_PATTERN);
+  if (!match) return null;
+  return {
+    start: selectionStart - match[0].length,
+    query: match[1],
+  };
+}
+
+/**
+ * Chat input bar with @mention and /command autocomplete, and a highlight overlay.
  * @param {{
  *   onSend: (message: string) => void,
  *   isLoading: boolean,
- *   files: Array<{ filename: string, mimeType: string }>
+ *   files: Array<{ filename: string, mimeType: string }>,
+ *   prompts: Array<{ name: string, description: string }>
  * }} props
  */
 const ChatInput = forwardRef(function ChatInput(
-  { onSend, isLoading, files = [] },
+  { onSend, isLoading, files = [], prompts = [] },
   ref
 ) {
   const [value, setValue] = useState("");
   const [activeMention, setActiveMention] = useState(null);
+  const [activeSlash, setActiveSlash] = useState(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const textareaRef = useRef(null);
   const overlayRef = useRef(null);
 
   /**
-   * Exposes insertText() so parent components (e.g. FilesPanel) can inject @filename.
+   * Exposes insertText() so parent components (e.g. FilesPanel) can inject @filename or /command.
    * Appends the text at the end of the current value and focuses the textarea.
    */
   useImperativeHandle(ref, () => ({
     /**
      * Appends text to the current input value.
-     * @param {string} text - The text to insert (e.g. "@notes.txt").
+     * @param {string} text - The text to insert (e.g. "@notes.txt" or "/summarise").
      */
     insertText(text) {
       setValue((prev) => {
         const needsSpace = prev.length > 0 && !prev.endsWith(" ");
         return (needsSpace ? prev + " " : prev) + text + " ";
       });
-      // Defer focus so the state update has been applied first.
       setTimeout(() => textareaRef.current?.focus(), 0);
     },
   }));
 
   /** Files matching the current @mention query, shown in the dropdown. */
-  const dropdownItems = activeMention
+  const atDropdownItems = activeMention
     ? files.filter((f) =>
         f.filename.toLowerCase().startsWith(activeMention.query.toLowerCase())
+      )
+    : [];
+
+  /** Prompts matching the current /command query, shown in the dropdown. */
+  const slashDropdownItems = activeSlash
+    ? prompts.filter((p) =>
+        p.name.toLowerCase().startsWith(activeSlash.query.toLowerCase())
       )
     : [];
 
@@ -103,11 +141,25 @@ const ChatInput = forwardRef(function ChatInput(
   function selectFile(filename) {
     if (!activeMention) return;
     const { start, query } = activeMention;
-    // Replace "@partial" with "@fullfilename" and leave the rest of the message intact.
     const before = value.slice(0, start);
-    const after = value.slice(start + 1 + query.length); // +1 to skip the @ character
+    const after = value.slice(start + 1 + query.length);
     setValue(before + "@" + filename + after);
     setActiveMention(null);
+    setSelectedIndex(0);
+    textareaRef.current?.focus();
+  }
+
+  /**
+   * Completes the active /command by replacing the partial text with the chosen prompt name.
+   * @param {string} name
+   */
+  function selectPrompt(name) {
+    if (!activeSlash) return;
+    const { start, query } = activeSlash;
+    const before = value.slice(0, start);
+    const after = value.slice(start + 1 + query.length);
+    setValue(before + "/" + name + after);
+    setActiveSlash(null);
     setSelectedIndex(0);
     textareaRef.current?.focus();
   }
@@ -123,17 +175,21 @@ const ChatInput = forwardRef(function ChatInput(
     onSend(trimmed);
     setValue("");
     setActiveMention(null);
+    setActiveSlash(null);
   }
 
   /**
-   * Updates the textarea value and re-evaluates the @mention autocomplete state.
+   * Updates the textarea value and re-evaluates both autocomplete states.
+   * Only one dropdown can be active at a time (whichever trigger was typed last).
    * @param {React.ChangeEvent<HTMLTextAreaElement>} e
    */
   function handleChange(e) {
     const newValue = e.target.value;
     setValue(newValue);
     const mention = getActiveMention(newValue, e.target.selectionStart);
+    const slash = mention ? null : getActiveSlash(newValue, e.target.selectionStart);
     setActiveMention(mention);
+    setActiveSlash(slash);
     setSelectedIndex(0);
   }
 
@@ -142,11 +198,11 @@ const ChatInput = forwardRef(function ChatInput(
    * @param {React.KeyboardEvent<HTMLTextAreaElement>} e
    */
   function handleKeyDown(e) {
-    // Dropdown navigation takes priority while the dropdown is visible.
-    if (activeMention && dropdownItems.length > 0) {
+    // @mention dropdown navigation.
+    if (activeMention && atDropdownItems.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setSelectedIndex((prev) => Math.min(prev + 1, dropdownItems.length - 1));
+        setSelectedIndex((prev) => Math.min(prev + 1, atDropdownItems.length - 1));
         return;
       }
       if (e.key === "ArrowUp") {
@@ -156,11 +212,34 @@ const ChatInput = forwardRef(function ChatInput(
       }
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        selectFile(dropdownItems[selectedIndex].filename);
+        selectFile(atDropdownItems[selectedIndex].filename);
         return;
       }
       if (e.key === "Escape") {
         setActiveMention(null);
+        return;
+      }
+    }
+
+    // /command dropdown navigation.
+    if (activeSlash && slashDropdownItems.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSelectedIndex((prev) => Math.min(prev + 1, slashDropdownItems.length - 1));
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSelectedIndex((prev) => Math.max(prev - 1, 0));
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        selectPrompt(slashDropdownItems[selectedIndex].name);
+        return;
+      }
+      if (e.key === "Escape") {
+        setActiveSlash(null);
         return;
       }
     }
@@ -188,7 +267,7 @@ const ChatInput = forwardRef(function ChatInput(
     >
       {/* Wrapper is relative so the overlay and dropdown can be absolutely positioned */}
       <div className="relative flex-1">
-        {/* Highlight overlay — mirrors the textarea, renders @mentions in blue.
+        {/* Highlight overlay — mirrors the textarea, renders @mentions in blue and /commands in purple.
             pointer-events-none keeps all interaction on the textarea above it. */}
         {!isLoading && (
           <div
@@ -202,13 +281,13 @@ const ChatInput = forwardRef(function ChatInput(
           </div>
         )}
 
-        {/* Autocomplete dropdown — floats above the input (bottom-full) */}
-        {activeMention && dropdownItems.length > 0 && (
+        {/* @mention autocomplete dropdown — floats above the input */}
+        {activeMention && atDropdownItems.length > 0 && (
           <ul
             className="absolute bottom-full mb-1 left-0 right-0 z-20
                        rounded-lg border border-gray-200 bg-white shadow-lg overflow-hidden"
           >
-            {dropdownItems.map((file, index) => (
+            {atDropdownItems.map((file, index) => (
               <li key={file.filename}>
                 <button
                   type="button"
@@ -221,6 +300,32 @@ const ChatInput = forwardRef(function ChatInput(
                 >
                   <span className="text-blue-500">@</span>
                   {file.filename}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {/* /command autocomplete dropdown — floats above the input */}
+        {activeSlash && slashDropdownItems.length > 0 && (
+          <ul
+            className="absolute bottom-full mb-1 left-0 right-0 z-20
+                       rounded-lg border border-gray-200 bg-white shadow-lg overflow-hidden"
+          >
+            {slashDropdownItems.map((prompt, index) => (
+              <li key={prompt.name}>
+                <button
+                  type="button"
+                  onClick={() => selectPrompt(prompt.name)}
+                  className={`w-full text-left px-3 py-2 text-sm ${
+                    index === selectedIndex
+                      ? "bg-purple-50 text-purple-700"
+                      : "text-gray-700 hover:bg-gray-50"
+                  }`}
+                >
+                  <span className="text-purple-500">/</span>
+                  {prompt.name}
+                  <span className="ml-2 text-xs text-gray-400">{prompt.description}</span>
                 </button>
               </li>
             ))}

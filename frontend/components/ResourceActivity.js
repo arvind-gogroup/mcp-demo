@@ -1,6 +1,9 @@
 /**
- * Expandable activity rows shown below a Claude response that used @file references.
- * Shows which MCP resources were injected and the exact final prompt sent to Claude.
+ * Expandable activity rows shown below a Claude response that used /commands or @file references.
+ * When a /prompt was used, shows (in order):
+ *   1. Prompt: /name ▶  — expands to show prompt name + file argument
+ *   2. Resource: filename ▶ — expands to show filename + content preview
+ *   3. Final prompt sent to Claude ▶ — expands to show the exact message string
  * Styled to match ToolCallIndicator.js.
  */
 
@@ -44,20 +47,35 @@ function ExpandableRow({ label, children }) {
 }
 
 /**
- * Activity rows for responses that injected MCP resource content.
- * Renders one row per resource and one row for the final prompt.
+ * Activity rows for responses that used a /prompt command and/or injected @file content.
  * @param {{
- *   resourcesUsed: Array<{ filename: string, content: string }>,
- *   finalPrompt: string
+ *   promptUsed?: { name: string, filename: string | null } | null,
+ *   resourcesUsed?: Array<{ filename: string, content: string }>,
+ *   finalPrompt?: string
  * }} props
  */
-export default function ResourceActivity({ resourcesUsed, finalPrompt }) {
-  if (!resourcesUsed || resourcesUsed.length === 0) return null;
+export default function ResourceActivity({ promptUsed, resourcesUsed, finalPrompt }) {
+  const hasPrompt = promptUsed != null;
+  const hasResources = resourcesUsed && resourcesUsed.length > 0;
+
+  if (!hasPrompt && !hasResources) return null;
 
   return (
     <div className="mt-2 space-y-0.5">
+      {/* Prompt row — only shown when a /command was used */}
+      {hasPrompt && (
+        <ExpandableRow label={`Prompt: /${promptUsed.name}`}>
+          <div className="font-mono font-semibold text-purple-600">/{promptUsed.name}</div>
+          {promptUsed.filename && (
+            <div className="mt-1 text-gray-500">
+              File argument: <span className="font-medium">{promptUsed.filename}</span>
+            </div>
+          )}
+        </ExpandableRow>
+      )}
+
       {/* One row per injected file */}
-      {resourcesUsed.map(({ filename, content }) => (
+      {hasResources && resourcesUsed.map(({ filename, content }) => (
         <ExpandableRow key={filename} label={`Resource: ${filename}`}>
           <div className="font-mono font-semibold text-gray-700">{filename}</div>
           <pre className="mt-1 whitespace-pre-wrap break-all text-gray-500 leading-relaxed">
@@ -67,11 +85,13 @@ export default function ResourceActivity({ resourcesUsed, finalPrompt }) {
       ))}
 
       {/* The exact message string that was sent to Claude */}
-      <ExpandableRow label="Final prompt sent to Claude">
-        <pre className="whitespace-pre-wrap break-all text-gray-500 leading-relaxed">
-          {finalPrompt}
-        </pre>
-      </ExpandableRow>
+      {finalPrompt && (
+        <ExpandableRow label="Final prompt sent to Claude">
+          <pre className="whitespace-pre-wrap break-all text-gray-500 leading-relaxed">
+            {finalPrompt}
+          </pre>
+        </ExpandableRow>
+      )}
     </div>
   );
 }

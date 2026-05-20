@@ -70,6 +70,18 @@ export async function fetchFiles() {
 }
 
 /**
+ * Fetches the list of MCP prompts available from the server.
+ * @returns {Promise<{ prompts: Array<{ name: string, description: string }> }>}
+ */
+export async function fetchPrompts() {
+  const res = await fetch(`${BASE_URL}/api/prompts`);
+  if (!res.ok) {
+    throw new Error(`Prompts fetch failed with status ${res.status}`);
+  }
+  return res.json();
+}
+
+/**
  * Deletes all history for a session on the server.
  * @param {string} sessionId - The session identifier to clear.
  * @returns {Promise<{ sessionId: string, cleared: boolean }>}

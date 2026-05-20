@@ -14,6 +14,7 @@ import chatRouter from "./routes/chat.js";
 import historyRouter from "./routes/history.js";
 import confirmRouter from "./routes/confirm.js";
 import filesRouter from "./routes/files.js";
+import promptsRouter from "./routes/prompts.js";
 
 const app = express();
 
@@ -35,7 +36,7 @@ const swaggerSpec = swaggerJsdoc({
     servers: [{ url: `http://localhost:${process.env.PORT || 3002}` }],
   },
   // Scan route files for @openapi JSDoc annotations.
-  apis: ["./routes/chat.js", "./routes/history.js", "./routes/confirm.js", "./routes/files.js"],
+  apis: ["./routes/chat.js", "./routes/history.js", "./routes/confirm.js", "./routes/files.js", "./routes/prompts.js"],
 });
 
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
@@ -46,5 +47,6 @@ app.use("/api/chat", chatRouter);
 app.use("/api/history", historyRouter);
 app.use("/api/confirm", confirmRouter);
 app.use("/api/files", filesRouter);
+app.use("/api/prompts", promptsRouter);
 
 export default app;

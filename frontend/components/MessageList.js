@@ -43,6 +43,7 @@ export default function MessageList({ messages, isLoading }) {
             toolCallsMade={msg.toolCallsMade}
             resourcesUsed={msg.resourcesUsed}
             finalPrompt={msg.finalPrompt}
+            promptUsed={msg.promptUsed}
           />
         )
       )}

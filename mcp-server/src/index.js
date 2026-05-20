@@ -21,6 +21,7 @@ import swaggerUi from "swagger-ui-express";
 import { registerCalculatorTools } from "./tools/calculator.js";
 import { registerFilesystemTools } from "./tools/filesystem.js";
 import { registerFilesystemResources } from "./resources/filesystem.js";
+import { registerPrompts } from "./prompts/templates.js";
 
 const MCP_TRANSPORT = process.env.MCP_TRANSPORT || "stdio";
 const MCP_SERVER_PORT = parseInt(process.env.MCP_SERVER_PORT || "3001", 10);
@@ -35,6 +36,7 @@ const mcpServer = new McpServer({
 registerCalculatorTools(mcpServer);
 registerFilesystemTools(mcpServer);
 registerFilesystemResources(mcpServer);
+registerPrompts(mcpServer);
 
 // ----- Transport selection -----
 
