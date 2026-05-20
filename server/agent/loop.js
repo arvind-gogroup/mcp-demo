@@ -6,11 +6,11 @@
  * Message flow per turn:
  *   1. Load history for sessionId, append the new user message.
  *   2. Send messages + available tools to the Anthropic Messages API.
- *   3. If the response contains tool_use blocks, execute each via MCP,
- *      append both the assistant message and the tool results to history,
- *      then repeat from step 2.
- *   4. When the response is text-only (stop_reason = "end_turn"),
- *      save the final history and return the response text.
+ *   3. If the response contains tool_use blocks, check if any require user
+ *      confirmation (writeFile, deleteFile). If so, save state and return
+ *      pendingConfirmations for the caller to resolve via resumeAgentLoop.
+ *   4. Otherwise execute each tool via MCP, feed results back, and repeat
+ *      from step 2 until Claude returns end_turn.
  */
 
 import Anthropic from "@anthropic-ai/sdk";
@@ -21,6 +21,9 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
 const MODEL = "claude-sonnet-4-20250514";
 const MAX_TOKENS = 1000;
+
+// Tools that must pause execution and wait for explicit user approval.
+const TOOLS_NEEDING_CONFIRMATION = new Set(["writeFile", "deleteFile"]);
 
 /**
  * Converts an MCP tool descriptor to the Anthropic tool format.
@@ -37,26 +40,17 @@ function toAnthropicTool(mcpTool) {
 }
 
 /**
- * Runs the agentic loop for one user turn.
- * Loads conversation history, sends messages to Claude, resolves any tool calls
- * via MCP, and returns the final reply along with a log of all tool calls made.
+ * Inner loop that runs after the messages array is already initialised.
+ * Shared by runAgentLoop (first turn) and resumeAgentLoop (after confirmation).
  *
- * @param {string} sessionId - Identifies the conversation to load and save history for.
- * @param {string} userMessage - The new message from the user.
- * @returns {Promise<{ response: string, toolCallsMade: Array<{ tool: string, args: object, result: string }> }>}
+ * @param {string} sessionId
+ * @param {Array} messages - Mutable working copy; will be appended to in place.
+ * @param {Array<{ tool: string, args: object, result: string }>} toolCallsMade - Accumulator passed in from the caller.
+ * @returns {Promise<{ response: string|null, toolCallsMade: Array, pendingConfirmations?: Array }>}
  */
-export async function runAgentLoop(sessionId, userMessage) {
-  const history = await loadHistory(sessionId);
-
-  // Working copy of the message array — we'll push onto this as the loop runs.
-  const messages = [...history, { role: "user", content: userMessage }];
-
+async function continueLoop(sessionId, messages, toolCallsMade) {
   const anthropicTools = getTools().map(toAnthropicTool);
 
-  /** @type {Array<{ tool: string, args: object, result: string }>} */
-  const toolCallsMade = [];
-
-  // Keep calling Anthropic until it stops requesting tool use.
   while (true) {
     const response = await anthropic.messages.create({
       model: MODEL,
@@ -81,7 +75,26 @@ export async function runAgentLoop(sessionId, userMessage) {
     // Append the assistant's message (which contains the tool_use blocks) to history.
     messages.push({ role: "assistant", content: response.content });
 
-    // Execute every requested tool call and collect results.
+    // If any tool in this batch needs confirmation, pause and surface them to the caller.
+    const confirmableBlocks = toolUseBlocks.filter((b) =>
+      TOOLS_NEEDING_CONFIRMATION.has(b.name)
+    );
+    if (confirmableBlocks.length > 0) {
+      // Save the partial state (including the pending tool_use message) so
+      // resumeAgentLoop can reload it and continue after the user decides.
+      await saveHistory(sessionId, messages);
+      return {
+        response: null,
+        toolCallsMade,
+        pendingConfirmations: confirmableBlocks.map((b) => ({
+          toolUseId: b.id,
+          toolName: b.name,
+          args: b.input,
+        })),
+      };
+    }
+
+    // All tools in this batch are safe to run without confirmation.
     const toolResults = [];
     for (const toolUse of toolUseBlocks) {
       let resultText;
@@ -104,4 +117,78 @@ export async function runAgentLoop(sessionId, userMessage) {
     // Feed all tool results back as a single user message, then loop.
     messages.push({ role: "user", content: toolResults });
   }
+}
+
+/**
+ * Runs the agentic loop for one user turn.
+ * Loads conversation history, sends messages to Claude, resolves any tool calls
+ * via MCP, and returns the final reply along with a log of all tool calls made.
+ * If a tool requires user confirmation, returns pendingConfirmations instead of
+ * a response — the caller should then invoke resumeAgentLoop with user decisions.
+ *
+ * @param {string} sessionId - Identifies the conversation to load and save history for.
+ * @param {string} userMessage - The new message from the user.
+ * @returns {Promise<{ response: string|null, toolCallsMade: Array, pendingConfirmations?: Array }>}
+ */
+export async function runAgentLoop(sessionId, userMessage) {
+  const history = await loadHistory(sessionId);
+  const messages = [...history, { role: "user", content: userMessage }];
+  return continueLoop(sessionId, messages, []);
+}
+
+/**
+ * Resumes the agentic loop after the user has resolved pending tool confirmations.
+ * Loads the saved history (which ends with the paused assistant tool_use message),
+ * applies user decisions, then continues the loop until Claude returns end_turn.
+ *
+ * @param {string} sessionId - Identifies the conversation to resume.
+ * @param {Array<{ toolUseId: string, allowed: boolean }>} decisions - One entry per confirmed tool.
+ * @returns {Promise<{ response: string|null, toolCallsMade: Array, pendingConfirmations?: Array }>}
+ */
+export async function resumeAgentLoop(sessionId, decisions) {
+  const messages = await loadHistory(sessionId);
+
+  // The last message is the assistant's tool_use message saved at the pause point.
+  const lastMessage = messages[messages.length - 1];
+  const toolUseBlocks = lastMessage.content.filter((b) => b.type === "tool_use");
+
+  const toolCallsMade = [];
+  const toolResults = [];
+
+  for (const toolUse of toolUseBlocks) {
+    let resultText;
+
+    if (TOOLS_NEEDING_CONFIRMATION.has(toolUse.name)) {
+      const decision = decisions.find((d) => d.toolUseId === toolUse.id);
+      if (!decision || !decision.allowed) {
+        resultText = "The action was denied by the user.";
+      } else {
+        try {
+          resultText = await callTool(toolUse.name, toolUse.input);
+        } catch (error) {
+          console.error(`Tool call "${toolUse.name}" failed:`, error);
+          resultText = `Error: ${error.message}`;
+        }
+        toolCallsMade.push({ tool: toolUse.name, args: toolUse.input, result: resultText });
+      }
+    } else {
+      // Non-confirming tool in a mixed batch — execute automatically.
+      try {
+        resultText = await callTool(toolUse.name, toolUse.input);
+      } catch (error) {
+        console.error(`Tool call "${toolUse.name}" failed:`, error);
+        resultText = `Error: ${error.message}`;
+      }
+      toolCallsMade.push({ tool: toolUse.name, args: toolUse.input, result: resultText });
+    }
+
+    toolResults.push({
+      type: "tool_result",
+      tool_use_id: toolUse.id,
+      content: resultText,
+    });
+  }
+
+  messages.push({ role: "user", content: toolResults });
+  return continueLoop(sessionId, messages, toolCallsMade);
 }

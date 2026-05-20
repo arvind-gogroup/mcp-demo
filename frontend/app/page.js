@@ -19,7 +19,8 @@
 import { useState, useEffect } from "react";
 import MessageList from "../components/MessageList";
 import ChatInput from "../components/ChatInput";
-import { sendMessage, fetchHistory, clearHistory } from "../lib/api";
+import ToolConfirmationDialog from "../components/ToolConfirmationDialog";
+import { sendMessage, fetchHistory, clearHistory, confirmToolCalls } from "../lib/api";
 
 /**
  * Converts raw Anthropic message objects from the history API into the UI
@@ -64,6 +65,11 @@ export default function ChatPage() {
   const [messages, setMessages] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
+  // Confirmations for destructive tools (writeFile, deleteFile).
+  // pendingConfirmations holds the full list; confirmDecisions accumulates
+  // user choices one by one. The current index equals confirmDecisions.length.
+  const [pendingConfirmations, setPendingConfirmations] = useState([]);
+  const [confirmDecisions, setConfirmDecisions] = useState([]);
 
   // On mount: restore or create a sessionId, then fetch history.
   useEffect(() => {
@@ -100,18 +106,67 @@ export default function ChatPage() {
 
     try {
       const data = await sendMessage(sessionId, message);
-      const assistantMsg = {
-        role: "assistant",
-        text: data.response,
-        toolCallsMade: data.toolCallsMade ?? [],
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
+      if (data.pendingConfirmations?.length > 0) {
+        // Pause here — keep isLoading true so the input stays blocked while
+        // the confirmation dialog is open. handleConfirmation will clear it.
+        setPendingConfirmations(data.pendingConfirmations);
+        setConfirmDecisions([]);
+      } else {
+        const assistantMsg = {
+          role: "assistant",
+          text: data.response,
+          toolCallsMade: data.toolCallsMade ?? [],
+        };
+        setMessages((prev) => [...prev, assistantMsg]);
+        setIsLoading(false);
+      }
     } catch (err) {
       console.error("Send failed:", err);
       setError("Could not reach the server. Please try again.");
       // Remove the optimistically added user message so the user can retry.
       setMessages((prev) => prev.slice(0, -1));
-    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  /**
+   * Called when the user clicks Allow or Deny on the confirmation dialog.
+   * Accumulates decisions one by one. Once all are resolved, sends them to
+   * /api/confirm to resume the agent loop and display Claude's response.
+   * @param {boolean} allowed - Whether the user approved the current tool call.
+   */
+  async function handleConfirmation(allowed) {
+    const current = pendingConfirmations[confirmDecisions.length];
+    const newDecisions = [...confirmDecisions, { toolUseId: current.toolUseId, allowed }];
+
+    if (newDecisions.length < pendingConfirmations.length) {
+      // More confirmations to resolve — advance the dialog to the next one.
+      setConfirmDecisions(newDecisions);
+      return;
+    }
+
+    // All resolved — clear the dialog and send decisions to the server.
+    setPendingConfirmations([]);
+    setConfirmDecisions([]);
+
+    try {
+      const data = await confirmToolCalls(sessionId, newDecisions);
+      if (data.pendingConfirmations?.length > 0) {
+        // Another round of confirmations (e.g. Claude called more tools).
+        setPendingConfirmations(data.pendingConfirmations);
+        setConfirmDecisions([]);
+      } else {
+        const assistantMsg = {
+          role: "assistant",
+          text: data.response,
+          toolCallsMade: data.toolCallsMade ?? [],
+        };
+        setMessages((prev) => [...prev, assistantMsg]);
+        setIsLoading(false);
+      }
+    } catch (err) {
+      console.error("Confirm failed:", err);
+      setError("Could not reach the server. Please try again.");
       setIsLoading(false);
     }
   }
@@ -135,6 +190,8 @@ export default function ChatPage() {
     setSessionId(newId);
     setMessages([]);
     setError(null);
+    setPendingConfirmations([]);
+    setConfirmDecisions([]);
   }
 
   return (
@@ -160,8 +217,19 @@ export default function ChatPage() {
         </div>
       )}
 
-      {/* Fixed chat input */}
-      <ChatInput onSend={handleSend} isLoading={isLoading} />
+      {/* Fixed chat input — also disabled while a confirmation dialog is open */}
+      <ChatInput onSend={handleSend} isLoading={isLoading || pendingConfirmations.length > 0} />
+
+      {/* Tool confirmation modal — shown one at a time for writeFile / deleteFile */}
+      {pendingConfirmations.length > 0 && (
+        <ToolConfirmationDialog
+          confirmation={pendingConfirmations[confirmDecisions.length]}
+          index={confirmDecisions.length}
+          total={pendingConfirmations.length}
+          onAllow={() => handleConfirmation(true)}
+          onDeny={() => handleConfirmation(false)}
+        />
+      )}
     </div>
   );
 }

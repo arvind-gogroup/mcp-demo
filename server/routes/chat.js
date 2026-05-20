@@ -90,8 +90,8 @@ router.post("/", async (req, res) => {
   }
 
   try {
-    const { response, toolCallsMade } = await runAgentLoop(sessionId, message);
-    res.json({ sessionId, response, toolCallsMade });
+    const result = await runAgentLoop(sessionId, message);
+    res.json({ sessionId, ...result });
   } catch (error) {
     console.error(`POST /api/chat failed for session "${sessionId}":`, error);
     res.status(500).json({ error: "Failed to process message" });

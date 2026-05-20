@@ -40,6 +40,24 @@ export async function fetchHistory(sessionId) {
 }
 
 /**
+ * Resumes a paused agent loop with the user's tool confirmation decisions.
+ * @param {string} sessionId - The conversation session identifier.
+ * @param {Array<{ toolUseId: string, allowed: boolean }>} decisions - One per confirmed tool.
+ * @returns {Promise<{ sessionId: string, response: string, toolCallsMade: Array }>}
+ */
+export async function confirmToolCalls(sessionId, decisions) {
+  const res = await fetch(`${BASE_URL}/api/confirm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId, decisions }),
+  });
+  if (!res.ok) {
+    throw new Error(`Confirm request failed with status ${res.status}`);
+  }
+  return res.json();
+}
+
+/**
  * Deletes all history for a session on the server.
  * @param {string} sessionId - The session identifier to clear.
  * @returns {Promise<{ sessionId: string, cleared: boolean }>}

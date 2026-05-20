@@ -12,6 +12,7 @@ import swaggerJsdoc from "swagger-jsdoc";
 import swaggerUi from "swagger-ui-express";
 import chatRouter from "./routes/chat.js";
 import historyRouter from "./routes/history.js";
+import confirmRouter from "./routes/confirm.js";
 
 const app = express();
 
@@ -33,7 +34,7 @@ const swaggerSpec = swaggerJsdoc({
     servers: [{ url: `http://localhost:${process.env.PORT || 3002}` }],
   },
   // Scan route files for @openapi JSDoc annotations.
-  apis: ["./routes/chat.js", "./routes/history.js"],
+  apis: ["./routes/chat.js", "./routes/history.js", "./routes/confirm.js"],
 });
 
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
@@ -42,5 +43,6 @@ app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
 app.use("/api/chat", chatRouter);
 app.use("/api/history", historyRouter);
+app.use("/api/confirm", confirmRouter);
 
 export default app;
