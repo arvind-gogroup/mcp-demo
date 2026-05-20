@@ -16,11 +16,12 @@
 
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import MessageList from "../components/MessageList";
 import ChatInput from "../components/ChatInput";
+import FilesPanel from "../components/FilesPanel";
 import ToolConfirmationDialog from "../components/ToolConfirmationDialog";
-import { sendMessage, fetchHistory, clearHistory, confirmToolCalls } from "../lib/api";
+import { sendMessage, fetchHistory, clearHistory, confirmToolCalls, fetchFiles } from "../lib/api";
 
 /**
  * Converts raw Anthropic message objects from the history API into the UI
@@ -65,11 +66,15 @@ export default function ChatPage() {
   const [messages, setMessages] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [files, setFiles] = useState([]);
   // Confirmations for destructive tools (writeFile, deleteFile).
   // pendingConfirmations holds the full list; confirmDecisions accumulates
   // user choices one by one. The current index equals confirmDecisions.length.
   const [pendingConfirmations, setPendingConfirmations] = useState([]);
   const [confirmDecisions, setConfirmDecisions] = useState([]);
+
+  // Ref to the ChatInput — used by FilesPanel to insert @filename into the input.
+  const chatInputRef = useRef(null);
 
   // On mount: restore or create a sessionId, then fetch history.
   useEffect(() => {
@@ -85,6 +90,14 @@ export default function ChatPage() {
       .catch((err) => {
         // Non-fatal — history just starts empty.
         console.error("Could not load history:", err);
+      });
+
+    // Load available MCP resource files for the autocomplete and files panel.
+    fetchFiles()
+      .then(({ files: availableFiles }) => setFiles(availableFiles))
+      .catch((err) => {
+        // Non-fatal — files panel just shows nothing.
+        console.error("Could not load files:", err);
       });
   }, []);
 
@@ -116,6 +129,8 @@ export default function ChatPage() {
           role: "assistant",
           text: data.response,
           toolCallsMade: data.toolCallsMade ?? [],
+          resourcesUsed: data.resourcesUsed ?? [],
+          finalPrompt: data.finalPrompt ?? "",
         };
         setMessages((prev) => [...prev, assistantMsg]);
         setIsLoading(false);
@@ -160,6 +175,8 @@ export default function ChatPage() {
           role: "assistant",
           text: data.response,
           toolCallsMade: data.toolCallsMade ?? [],
+          resourcesUsed: data.resourcesUsed ?? [],
+          finalPrompt: data.finalPrompt ?? "",
         };
         setMessages((prev) => [...prev, assistantMsg]);
         setIsLoading(false);
@@ -169,6 +186,14 @@ export default function ChatPage() {
       setError("Could not reach the server. Please try again.");
       setIsLoading(false);
     }
+  }
+
+  /**
+   * Inserts @filename into the chat input when a file is clicked in FilesPanel.
+   * @param {string} filename - The filename to insert (without the @ prefix).
+   */
+  function handleFileSelect(filename) {
+    chatInputRef.current?.insertText("@" + filename);
   }
 
   /**
@@ -207,18 +232,32 @@ export default function ChatPage() {
         </button>
       </header>
 
-      {/* Scrollable message area */}
-      <MessageList messages={messages} isLoading={isLoading} />
+      {/* Main content area: chat on the left, files panel on the right */}
+      <div className="flex flex-1 overflow-hidden">
+        {/* Chat column */}
+        <div className="flex flex-col flex-1 overflow-hidden">
+          {/* Scrollable message area */}
+          <MessageList messages={messages} isLoading={isLoading} />
 
-      {/* Inline error banner — shown between the message list and the input */}
-      {error && (
-        <div className="border-t border-red-100 bg-red-50 px-4 py-2 text-sm text-red-600">
-          {error}
+          {/* Inline error banner — shown between the message list and the input */}
+          {error && (
+            <div className="border-t border-red-100 bg-red-50 px-4 py-2 text-sm text-red-600">
+              {error}
+            </div>
+          )}
+
+          {/* Chat input — also disabled while a confirmation dialog is open */}
+          <ChatInput
+            ref={chatInputRef}
+            onSend={handleSend}
+            isLoading={isLoading || pendingConfirmations.length > 0}
+            files={files}
+          />
         </div>
-      )}
 
-      {/* Fixed chat input — also disabled while a confirmation dialog is open */}
-      <ChatInput onSend={handleSend} isLoading={isLoading || pendingConfirmations.length > 0} />
+        {/* Files panel — lists MCP resources; clicking inserts @filename */}
+        <FilesPanel files={files} onFileSelect={handleFileSelect} />
+      </div>
 
       {/* Tool confirmation modal — shown one at a time for writeFile / deleteFile */}
       {pendingConfirmations.length > 0 && (

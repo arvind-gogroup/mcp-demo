@@ -41,6 +41,8 @@ export default function MessageList({ messages, isLoading }) {
             key={index}
             text={msg.text}
             toolCallsMade={msg.toolCallsMade}
+            resourcesUsed={msg.resourcesUsed}
+            finalPrompt={msg.finalPrompt}
           />
         )
       )}

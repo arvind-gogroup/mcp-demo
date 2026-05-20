@@ -6,6 +6,7 @@
 
 import { Router } from "express";
 import { runAgentLoop } from "../agent/loop.js";
+import { resolveResources } from "../agent/resources.js";
 
 const router = Router();
 
@@ -90,8 +91,20 @@ router.post("/", async (req, res) => {
   }
 
   try {
-    const result = await runAgentLoop(sessionId, message);
-    res.json({ sessionId, ...result });
+    // Resolve any @filename mentions into file contents via MCP resources.
+    // Claude receives the injected content, never the raw @syntax.
+    const { finalMessage, resourcesUsed } = await resolveResources(message);
+
+    const result = await runAgentLoop(sessionId, finalMessage);
+
+    res.json({
+      sessionId,
+      ...result,
+      ...(resourcesUsed.length > 0 && {
+        resourcesUsed,
+        finalPrompt: finalMessage,
+      }),
+    });
   } catch (error) {
     console.error(`POST /api/chat failed for session "${sessionId}":`, error);
     res.status(500).json({ error: "Failed to process message" });

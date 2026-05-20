@@ -66,6 +66,24 @@ export function getTools() {
 }
 
 /**
+ * Lists all MCP resources exposed by the mcp-server.
+ * Resources represent data (files, records) as opposed to tools which represent actions.
+ * @returns {Promise<{ resources: Array<{ uri: string, name: string, mimeType?: string, description?: string }> }>}
+ */
+export async function listResources() {
+  return mcpClient.listResources();
+}
+
+/**
+ * Reads a single MCP resource by URI and returns its contents.
+ * @param {string} uri - The resource URI (e.g. "file:///notes.txt").
+ * @returns {Promise<{ contents: Array<{ uri: string, mimeType?: string, text?: string }> }>}
+ */
+export async function readResource(uri) {
+  return mcpClient.readResource({ uri });
+}
+
+/**
  * Calls a named tool on the mcp-server and returns the text result as a string.
  * @param {string} toolName - The name of the tool to call.
  * @param {Record<string, unknown>} toolArgs - The arguments to pass to the tool.

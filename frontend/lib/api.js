@@ -58,6 +58,18 @@ export async function confirmToolCalls(sessionId, decisions) {
 }
 
 /**
+ * Fetches the list of files available as MCP resources from the server.
+ * @returns {Promise<{ files: Array<{ filename: string, mimeType: string, uri: string }> }>}
+ */
+export async function fetchFiles() {
+  const res = await fetch(`${BASE_URL}/api/files`);
+  if (!res.ok) {
+    throw new Error(`Files fetch failed with status ${res.status}`);
+  }
+  return res.json();
+}
+
+/**
  * Deletes all history for a session on the server.
  * @param {string} sessionId - The session identifier to clear.
  * @returns {Promise<{ sessionId: string, cleared: boolean }>}

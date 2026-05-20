@@ -5,6 +5,7 @@
  */
 
 import ToolCallIndicator from "./ToolCallIndicator";
+import ResourceActivity from "./ResourceActivity";
 
 // ---------------------------------------------------------------------------
 // Minimal markdown renderer — returns React nodes, no external library needed.
@@ -132,9 +133,9 @@ function parseMarkdown(text) {
 
 /**
  * A single Claude message bubble with markdown rendering, left-aligned.
- * @param {{ text: string, toolCallsMade: Array }} props
+ * @param {{ text: string, toolCallsMade: Array, resourcesUsed?: Array, finalPrompt?: string }} props
  */
-export default function ClaudeMessage({ text, toolCallsMade }) {
+export default function ClaudeMessage({ text, toolCallsMade, resourcesUsed, finalPrompt }) {
   return (
     <div className="flex justify-start">
       <div className="max-w-[80%] rounded-2xl rounded-tl-sm bg-gray-100 px-4 py-2">
@@ -145,6 +146,9 @@ export default function ClaudeMessage({ text, toolCallsMade }) {
         {toolCallsMade && toolCallsMade.length > 0 && (
           <ToolCallIndicator toolCallsMade={toolCallsMade} />
         )}
+
+        {/* Resource activity rows — only rendered when @mentions were used */}
+        <ResourceActivity resourcesUsed={resourcesUsed} finalPrompt={finalPrompt} />
       </div>
     </div>
   );
