@@ -1,0 +1,7 @@
+name,age,city
+Alice,30,New York
+Bob,25,London
+Carol,35,Tokyo
+Dave,28,Sydney
+
+This is sample structured data. Ask Claude to parse it, summarize it, or transform it.

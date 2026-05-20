@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Environment files — use .env.example as the template
+.env
+.env.local
+.env.*.local
+
+# Next.js build output
+.next/
+out/
+
+# Runtime data
+server/data/conversation.json
+
+# macOS
+.DS_Store
+
+# Claude Code local settings
+.claude/settings.local.json

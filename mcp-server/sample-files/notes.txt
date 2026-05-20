@@ -1,0 +1,5 @@
+This is a sample notes file.
+
+You can ask Claude to read, edit, or delete this file using the filesystem tools.
+
+Try asking: "Read the notes.txt file" or "Append a new line to notes.txt".
