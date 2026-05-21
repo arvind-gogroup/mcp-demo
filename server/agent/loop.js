@@ -98,14 +98,17 @@ async function continueLoop(sessionId, messages, toolCallsMade) {
     const toolResults = [];
     for (const toolUse of toolUseBlocks) {
       let resultText;
+      let samplingEvents = [];
       try {
-        resultText = await callTool(toolUse.name, toolUse.input);
+        ({ text: resultText, samplingEvents } = await callTool(toolUse.name, toolUse.input));
       } catch (error) {
         console.error(`Tool call "${toolUse.name}" failed:`, error);
         resultText = `Error: ${error.message}`;
       }
 
-      toolCallsMade.push({ tool: toolUse.name, args: toolUse.input, result: resultText });
+      toolCallsMade.push({ type: "tool", tool: toolUse.name, args: toolUse.input, result: resultText });
+      // Append any sampling events that fired during this tool call.
+      toolCallsMade.push(...samplingEvents);
 
       toolResults.push({
         type: "tool_result",
@@ -157,6 +160,7 @@ export async function resumeAgentLoop(sessionId, decisions) {
 
   for (const toolUse of toolUseBlocks) {
     let resultText;
+    let samplingEvents = [];
 
     if (TOOLS_NEEDING_CONFIRMATION.has(toolUse.name)) {
       const decision = decisions.find((d) => d.toolUseId === toolUse.id);
@@ -164,22 +168,24 @@ export async function resumeAgentLoop(sessionId, decisions) {
         resultText = "The action was denied by the user.";
       } else {
         try {
-          resultText = await callTool(toolUse.name, toolUse.input);
+          ({ text: resultText, samplingEvents } = await callTool(toolUse.name, toolUse.input));
         } catch (error) {
           console.error(`Tool call "${toolUse.name}" failed:`, error);
           resultText = `Error: ${error.message}`;
         }
-        toolCallsMade.push({ tool: toolUse.name, args: toolUse.input, result: resultText });
+        toolCallsMade.push({ type: "tool", tool: toolUse.name, args: toolUse.input, result: resultText });
+        toolCallsMade.push(...samplingEvents);
       }
     } else {
       // Non-confirming tool in a mixed batch — execute automatically.
       try {
-        resultText = await callTool(toolUse.name, toolUse.input);
+        ({ text: resultText, samplingEvents } = await callTool(toolUse.name, toolUse.input));
       } catch (error) {
         console.error(`Tool call "${toolUse.name}" failed:`, error);
         resultText = `Error: ${error.message}`;
       }
-      toolCallsMade.push({ tool: toolUse.name, args: toolUse.input, result: resultText });
+      toolCallsMade.push({ type: "tool", tool: toolUse.name, args: toolUse.input, result: resultText });
+      toolCallsMade.push(...samplingEvents);
     }
 
     toolResults.push({

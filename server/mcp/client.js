@@ -6,15 +6,68 @@
  *
  * Call connectMCPClient() once at startup. After that, getTools() and
  * callTool() are safe to call from any request handler.
+ *
+ * Sampling: this client declares the sampling capability so the mcp-server can
+ * delegate LLM calls back here via sampling/createMessage. The handler calls
+ * the Anthropic API on behalf of the server. Sampling events are captured
+ * per-tool-call and returned alongside the tool result.
  */
 
 import path from "path";
+import Anthropic from "@anthropic-ai/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { CreateMessageRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
 // Module-level singletons — created once, shared across all requests.
-const mcpClient = new Client({ name: "server", version: "1.0.0" });
+// Declare sampling capability so mcp-server is allowed to call createMessage().
+const mcpClient = new Client(
+  { name: "server", version: "1.0.0" },
+  { capabilities: { sampling: {} } }
+);
+
+/** Anthropic client used only to fulfil sampling requests from the mcp-server. */
+const anthropicForSampling = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+
+/**
+ * Accumulates sampling events fired during a single callTool() invocation.
+ * Reset to [] before each callTool call and drained after it resolves.
+ * @type {Array<{ type: "sampling", prompt: string, result: string }>}
+ */
+let pendingSamplingEvents = [];
+
+// Register the sampling handler before connecting — the SDK allows this.
+// When mcp-server calls server.server.createMessage(), this handler is invoked.
+mcpClient.setRequestHandler(CreateMessageRequestSchema, async (request) => {
+  const { messages, maxTokens } = request.params;
+  // Capture the first message's text as the prompt for display in the UI.
+  const firstContent = messages[0]?.content;
+  const promptText =
+    typeof firstContent === "string"
+      ? firstContent
+      : (firstContent?.text ?? "");
+
+  const response = await anthropicForSampling.messages.create({
+    model: "claude-sonnet-4-20250514",
+    max_tokens: maxTokens ?? 1024,
+    messages: messages.map((m) => ({
+      role: m.role,
+      content: typeof m.content === "string" ? m.content : (m.content?.text ?? ""),
+    })),
+  });
+
+  const resultText = response.content[0]?.text ?? "";
+
+  pendingSamplingEvents.push({ type: "sampling", prompt: promptText, result: resultText });
+
+  return {
+    role: "assistant",
+    content: { type: "text", text: resultText },
+    model: response.model,
+    stopReason: response.stop_reason,
+  };
+});
 
 /** @type {Array<import("@modelcontextprotocol/sdk/types.js").Tool>} */
 let cachedTools = [];
@@ -102,13 +155,21 @@ export async function getPrompt(name, args) {
 }
 
 /**
- * Calls a named tool on the mcp-server and returns the text result as a string.
+ * Calls a named tool on the mcp-server and returns the text result plus any
+ * sampling events that fired during the tool's execution.
  * @param {string} toolName - The name of the tool to call.
  * @param {Record<string, unknown>} toolArgs - The arguments to pass to the tool.
- * @returns {Promise<string>} The tool's text output joined into a single string.
+ * @returns {Promise<{ text: string, samplingEvents: Array<{ type: "sampling", prompt: string, result: string }> }>}
  */
 export async function callTool(toolName, toolArgs) {
+  // Reset the buffer before this call so events from previous calls don't bleed in.
+  pendingSamplingEvents = [];
+
   const result = await mcpClient.callTool({ name: toolName, arguments: toolArgs });
+
+  // Drain events captured while the tool was executing (e.g. sampling callbacks).
+  const samplingEvents = [...pendingSamplingEvents];
+  pendingSamplingEvents = [];
 
   // The MCP spec allows mixed content blocks; we only use text blocks.
   const text = result.content
@@ -116,5 +177,5 @@ export async function callTool(toolName, toolArgs) {
     .map((block) => block.text)
     .join("\n");
 
-  return text;
+  return { text, samplingEvents };
 }

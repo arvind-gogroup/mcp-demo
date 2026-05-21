@@ -2,6 +2,12 @@
  * Filesystem tools for the MCP server.
  * All operations are scoped to the /sample-files directory.
  * Path traversal attempts (../) are rejected.
+ *
+ * Tools registered here:
+ *   readFile, writeFile, listDirectory, deleteFile  — basic filesystem ops
+ *   generateReport  — reads a file then delegates report generation to the client via sampling
+ *   listRoots       — returns the declared workspace roots
+ *   readDirectory   — lists files in a given root path
  */
 
 import fs from "fs/promises";
@@ -33,6 +39,18 @@ function resolveSafePath(filename) {
 }
 
 /**
+ * Returns true if filename resolves to a path inside SAMPLE_FILES_DIR.
+ * Used by tools that need an explicit allow-check before operating on a path.
+ * @param {string} filename - The filename or relative path to check.
+ * @returns {boolean}
+ */
+function is_path_allowed(filename) {
+  const resolved = path.resolve(SAMPLE_FILES_DIR, filename);
+  const relative = path.relative(SAMPLE_FILES_DIR, resolved);
+  return !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+/**
  * Wraps a successful result in the MCP tool return shape.
  * @param {unknown} result - The value to return.
  * @returns {{ content: Array }} MCP tool content block.
@@ -55,6 +73,8 @@ function fail(error) {
  * @param {import("@modelcontextprotocol/sdk/server/mcp.js").McpServer} server - The MCP server to register tools on.
  */
 export function registerFilesystemTools(server) {
+  // Declare that this server supports sampling so the SDK allows createMessage() calls.
+  server.server.registerCapabilities({ sampling: {} });
   server.tool(
     "readFile",
     "Reads the contents of a file in the sample-files directory",
@@ -144,6 +164,122 @@ export function registerFilesystemTools(server) {
       } catch (error) {
         console.error(`deleteFile failed for "${filename}":`, error);
         return fail(`Could not delete file "${filename}": ${error.message}`);
+      }
+    }
+  );
+
+  server.tool(
+    "generateReport",
+    "Reads a file and uses MCP sampling to ask the client's LLM to generate a structured report. Saves the report as report.txt in sample-files/.",
+    { filename: z.string().describe("Name of the file to generate a report for (e.g. data.txt)") },
+    /**
+     * Reads the file, delegates report generation to the host via sampling/createMessage,
+     * then writes the result to sample-files/report.txt.
+     * @param {{ filename: string }} params
+     */
+    async ({ filename }) => {
+      const safePath = resolveSafePath(filename);
+      if (!safePath) {
+        return fail(`Rejected path traversal attempt for filename: "${filename}"`);
+      }
+
+      let content;
+      try {
+        content = await fs.readFile(safePath, "utf-8");
+      } catch (error) {
+        console.error(`generateReport: could not read "${filename}":`, error);
+        return fail(`Could not read file "${filename}": ${error.message}`);
+      }
+
+      // Delegate report generation to the client via MCP sampling.
+      // The server never calls an LLM directly — the client handles the API key.
+      let samplingResult;
+      try {
+        samplingResult = await server.server.createMessage({
+          messages: [
+            {
+              role: "user",
+              content: {
+                type: "text",
+                text: `Generate a structured report for this data:\n\n${content}`,
+              },
+            },
+          ],
+          maxTokens: 1024,
+        });
+      } catch (error) {
+        console.error("generateReport: sampling request failed:", error);
+        return fail(`Sampling request failed: ${error.message}`);
+      }
+
+      const reportText =
+        samplingResult.content?.type === "text" ? samplingResult.content.text : "";
+
+      try {
+        const reportPath = path.join(SAMPLE_FILES_DIR, "report.txt");
+        await fs.writeFile(reportPath, reportText, "utf-8");
+      } catch (error) {
+        console.error("generateReport: could not write report.txt:", error);
+        return fail(`Could not save report: ${error.message}`);
+      }
+
+      return ok({ message: "Report generated and saved as report.txt" });
+    }
+  );
+
+  server.tool(
+    "listRoots",
+    "Returns the declared workspace roots that this MCP server exposes. Use this to discover which directories are available before calling readDirectory.",
+    {},
+    /**
+     * Returns the hardcoded list of roots this server makes available.
+     */
+    async () => ok([{ name: "sample-files", path: "sample-files/" }])
+  );
+
+  server.tool(
+    "readDirectory",
+    "Lists files and folders inside a declared root. Call listRoots first to discover available roots.",
+    {
+      rootPath: z
+        .string()
+        .describe("The root path to list, as returned by listRoots (e.g. 'sample-files/')"),
+    },
+    /**
+     * Lists entries in the given root path, returning name and type for each entry.
+     * Rejects paths that escape the sample-files sandbox.
+     * @param {{ rootPath: string }} params
+     */
+    async ({ rootPath }) => {
+      // Normalise: strip trailing slash and an optional leading "sample-files/" prefix
+      // so both "sample-files/" and "" resolve correctly to SAMPLE_FILES_DIR.
+      const normalised = rootPath
+        .replace(/\/$/, "")
+        .replace(/^sample-files\/?/, "");
+
+      const targetFilename = normalised || ".";
+
+      if (!is_path_allowed(targetFilename === "." ? "" : targetFilename)) {
+        return fail(`Rejected path traversal attempt for rootPath: "${rootPath}"`);
+      }
+
+      const targetPath =
+        targetFilename === "." ? SAMPLE_FILES_DIR : resolveSafePath(targetFilename);
+
+      if (!targetPath) {
+        return fail(`Rejected path traversal attempt for rootPath: "${rootPath}"`);
+      }
+
+      try {
+        const entries = await fs.readdir(targetPath, { withFileTypes: true });
+        const result = entries.map((entry) => ({
+          name: entry.name,
+          type: entry.isDirectory() ? "directory" : "file",
+        }));
+        return ok(result);
+      } catch (error) {
+        console.error(`readDirectory failed for "${rootPath}":`, error);
+        return fail(`Could not list directory "${rootPath}": ${error.message}`);
       }
     }
   );
